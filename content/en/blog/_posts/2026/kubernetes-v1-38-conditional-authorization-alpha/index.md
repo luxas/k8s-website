@@ -7,21 +7,21 @@ author: >
    [Lucas Käldström](https://github.com/luxas) (Senior Applied Scientist at AWS)
 ---
 
-Kubernetes users have for a long time expressed interest in extending Kubernetes RBAC with label and field selectors ([kubernetes/kubernetes#44703](https://github.com/kubernetes/kubernetes/issues/44703)) and security auditors have requested Kubernetes to provide a more cohesive access control policy interface ([kubernetes/kubernetes#118985](https://github.com/kubernetes/kubernetes/issues/118985)). 
+Kubernetes users have for a long time expressed interest in extending Kubernetes RBAC with label and field selectors ([kubernetes/kubernetes#44703](https://github.com/kubernetes/kubernetes/issues/44703)) and have asked Kubernetes to provide a more cohesive access control policy interface ([kubernetes/kubernetes#118985](https://github.com/kubernetes/kubernetes/issues/118985)). 
 
-Today, with the introduction of the conditional authorization feature, [KEP-5681](https://www.kubernetes.dev/resources/keps/5681) at Alpha maturity in v1.38, we in [SIG Auth](https://www.kubernetes.dev/community/community-groups/sigs/auth/) are happy to report that we've made progress towards both above mentioned goals. Inspired by the CNCF project [Cedar Policy](https://github.com/cedar-policy/cedar/)'s [Typed Partial Evaluation feature](https://cedarpolicy.com/blog/tpe), I realized that applying the [partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation) technique to Kubernetes' API server request flow solves the technical blockers that had been referred to in the above issue threads.
+Today, with the introduction of the conditional authorization feature, [KEP-5681](https://www.kubernetes.dev/resources/keps/5681) at Alpha maturity in v1.38, we in [SIG Auth](https://www.kubernetes.dev/community/community-groups/sigs/auth/) are happy to report that we've made progress towards both of the goals above. Inspired by the CNCF project [Cedar Policy](https://github.com/cedar-policy/cedar/)'s [Typed Partial Evaluation feature](https://cedarpolicy.com/blog/tpe), I realized that applying the [partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation) technique to Kubernetes' API server request flow might solve the technical blockers that had been referred to in the above issue threads.
 
 Without conditional authorization, the expressiveness of [Kubernetes authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/) policies is limited to [request metadata](https://kubernetes.io/docs/reference/access-authn-authz/authorization/#request-attributes-used-in-authorization), for example, `lucas can create pods`. 
 
 With conditional authorization in v1.38, the administrator can express access control policies that also restrict the shape of the new and old API objects for a write request that passes initial authorization phase, for example, as follows:
 
 - Allow `lucas` to `create pods`, but only Pod objects with non-root containers
-- Allow `alice` to `update deployments`, but only change the Deployment object's labels, not spec or status
+- Allow `alice` to `update deployments`, but only change the Deployment object's labels (and no other fields)
 - Allow `alice` to `create configmaps` in namespace `team-a`, but only when the name is `webapp-config`
    - This use-case has been requested and discussed in [kubernetes/kubernetes#54080](https://github.com/kubernetes/kubernetes/issues/54080), [kubernetes/kubernetes#80295](https://github.com/kubernetes/kubernetes/issues/80295), and [kubernetes/kubernetes#132213](https://github.com/kubernetes/kubernetes/issues/132213) throughout the years
 - Allow `bob` to `create persistentvolumeclaims`, but only PersistentVolumeClaim objects with the `storageClassName` field set to `basic-ssd`.
-- Allow `bob` to `create deployments` in a namespace `prod` (where [DRA AdminAccess](https://www.kubernetes.dev/resources/keps/5018/) is enabled), but only when `adminAccess=false`
-   - In this sense, conditional authorization is a generalization of the [DRA AdminAccess](https://www.kubernetes.dev/resources/keps/5018/) feature, for DRA but also other usage.
+- Allow bob to `create resourceclaims` in namespace `prod`, but only when `adminAccess=false`
+   - In this sense, conditional authorization is a generalization of the [Dynamic Resource Allocation (DRA) AdminAccess](https://www.kubernetes.dev/resources/keps/5018/) feature.
 - Allow a node agent `kube-apiserver`-proxied access to the `/pods` endpoint of the `kubelet` API of the same node the agent is running on, but only in a read-only manner (no `exec` capabilities in particular)
    - This generalizes the [Fine-grained Kubelet API Authorization](https://www.kubernetes.dev/resources/keps/2862/) feature, but in addition empowers the node agent (traditionally deployed as a DaemonSet) to be bound to the specific node it's scheduled to.
 - Allow a controller to only add or remove its own [finalizer](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/)
@@ -36,13 +36,13 @@ This blog post will walk you through:
 
 However, if you're in a hurry, here's a summary of the blog post:
 
-- [Kubernetes authorizers](https://kubernetes.io/docs/reference/access-authn-authz/authorization/#authorization-modules) can now return a conditional `ConditionsMap` or `Union` ("it depends on this object condition") decision, in addition to existing `Allow`, `Deny` and `NoOpinion` decisions.
+- [Kubernetes authorizers](https://kubernetes.io/docs/reference/access-authn-authz/authorization/#authorization-modules) can now return a conditional [`ConditionsMap` or `Union`](https://kubernetes.io/docs/reference/kubernetes-api/definitions/subject-access-review-v1-authorization/#ConditionsAwareDecisionType) ("it depends on this object condition") decision, in addition to existing `Allow`, `Deny` and `NoOpinion` decisions.
    - See the [Authorization verdicts](https://kubernetes.io/docs/reference/access-authn-authz/authorization/#determine-whether-a-request-is-allowed-or-denied) section in the authorization documentation for more information.
 - Conditional authorization empowers administrators to write uniform access control policies across the authorization and [admission control](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) request phases in one single policy.
 - In v1.38, you can only use conditional authorization through a [webhook authorizer](https://kubernetes.io/docs/reference/access-authn-authz/webhook/) and only for write requests.
 - Next, SIG Auth plans to build a new, built-in, and object-aware authorization API codenamed "RBAC++" that would be served by the Kubernetes API server (similarly to the existing [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)).
    - We in SIG Auth would love your feedback on what this should look like! Join the [#sig-auth-authorizers-dev](https://kubernetes.slack.com/archives/C05EZFX1Z2L) channel on [Kubernetes Slack](https://slack.k8s.io/) and/or the [SIG Auth biweekly meetings](https://www.kubernetes.dev/community/community-groups/sigs/auth#meetings).
-- If you want a video introduction to this feature, take a look at the latter part of [this KubeCon Atlanta 2025 talk](https://youtu.be/JBM0PRyDaPs) or [this KubeCon Amsterdam 2026 talk](https://youtu.be/7aRWwlU_ewE).
+- If you want a video introduction to this feature, take a look at the latter part of [this KubeCon Atlanta 2025 talk](https://youtu.be/JBM0PRyDaPs), [this KubeCon Amsterdam 2026 talk](https://youtu.be/7aRWwlU_ewE) or [this KubeCon Salt Lake City 2026 talk](https://youtu.be/lIVHcjLrCs4).
 
 ## Background: Why not Kubernetes RBAC + ValidatingAdmissionPolicy?
 
@@ -53,7 +53,7 @@ This is partially true, but it is a workaround (to a part of what users have ask
 [A Kubernetes API **write** request goes through the following phases](https://kubernetes.io/docs/concepts/security/controlling-access/) (on a high level), as Figure 1 shows:
 
 1. **[Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/)**: This phase resolves who the user _is_, in terms of a username, a set of groups, and extra user metadata.
-1. **[Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/)**: This phase checks "can this user perform this type of API request?", based on the user information and request metadata (API group, resource, namespace, name) alone.
+1. **[Authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/)**: This phase checks "can this user perform this type of API request?", based on the user information and request metadata (API group, resource, namespace, name, selectors) alone.
    - Kubernetes RBAC operates only in this phase.
 1. **Payload decoding**: For `create`, `update` and `patch` requests, the request payload is decoded and normalized.
 1. **[Mutating Admission](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/#admission-control-phases)**: Admission plugins can change fields on the request object according to various policies.
@@ -69,18 +69,18 @@ flowchart LR
     authn["Authentication"] -- "+ UserInfo" --> authz
     authz["Authorization"]
     authz -- "reads (get, list, watch)<br>skip decoding and admission" --> storage
-    authz -- "writes<br>(create, update, patch, delete)" --> decode
-    decode["Decode request body"] -- "+ new/old object" --> mutating
+    authz -- "writes<br>(create, update, patch, delete, deletecollection)" --> decode
+    decode["Decode request body (if any)"] -- "+ new/old object" --> mutating
     mutating["Mutating admission"] --> validating
     validating["Validating admission"] --> storage
     storage["Storage<br><i>etcd</i>"] --> ok([200])
     authn --> e401([401])
     authz --> e403([403])
     decode --> e400([400])
-    mutating --> e40x([40x])
-    validating --> e40x
+    mutating --> e4xx([4xx])
+    validating --> e4xx
     %% hidden links (styled stroke:none below) keep the status codes in one row
-    e401 --- e403 --- e400 --- e40x
+    e401 --- e403 --- e400 --- e4xx
     linkStyle 13,14,15 stroke:none,stroke-width:0
 
     classDef k8s fill:#326ce5,stroke:#fff,stroke-width:2px,color:#fff;
@@ -88,7 +88,7 @@ flowchart LR
     classDef ok fill:#fff,stroke:#2e7d32,stroke-width:2px,color:#2e7d32;
     classDef plain fill:#fff,stroke:#000,stroke-width:1px,color:#000;
     class authn,authz,decode,mutating,validating,storage k8s;
-    class e401,e403,e400,e40x err;
+    class e401,e403,e400,e4xx err;
     class ok ok;
     class client plain;
 {{< /mermaid >}}
@@ -96,7 +96,7 @@ flowchart LR
 Figure 1. Read and write requests through the API server stages, and the
 information each stage adds.
 
-Because Kubernetes RBAC can only allow, but validating admission control can only deny, the administrator first has to "over-grant" using RBAC API objects, then create a deny policy using Validating Admission Policy API objects to compensate for the over-grant to get the intended right-sized behavior, as described in the introduction. This approach has certain limitations:
+Because Kubernetes RBAC authorizer can only supports allow rules, and validating admission control can only deny, the administrator first has to "over-grant" using RBAC API objects, then create a deny policy using Validating Admission Policy API objects to compensate for the over-grant to get the intended right-sized behavior. This approach has certain limitations:
 
 1. **Administrator complexity**: The administrator needs to create and understand four separate API objects, how they relate to each other, and two different paradigms (RBAC first, then CEL).
    - Ideally, the administrator could define their intended access control policy once, and then let the system figure it out under the hood.
@@ -154,7 +154,7 @@ flowchart TD
     class client plain;
 {{< /mermaid >}}
 
-Figure 2. Conditional authorization: the authorizer returns a ConditionsAwareDecision at authorization time, the AuthorizationConditionsEnforcer validating admission plugin evaluates it against the objects for write requests.
+Figure 2. Conditional authorization: the authorizer returns a [`ConditionsAwareDecision`](https://kubernetes.io/docs/reference/kubernetes-api/definitions/subject-access-review-v1-authorization/#ConditionsAwareDecision) at authorization time, the AuthorizationConditionsEnforcer validating admission plugin evaluates it against the objects for write requests.
 
 The authorizer can realize this by implementing partial evaluation, by marking the data that is unknown at authorization time (the new and old API objects) as _unknown_ during the authorization-time evaluation. On a high level, expressions relating only to known data are evaluated normally, but expressions related to unknown data are left unchanged. The output of partial evaluation of a boolean expression is thus `true`, `false` or another (_residual_) expression. Partial evaluation is supported by for example [Cedar Policy](https://cedarpolicy.com/blog/tpe), [CEL](https://pkg.go.dev/cel.dev/cel-go@v0.33.4/cel#PartialVars), and [OPA](https://www.openpolicyagent.org/docs/filtering/partial-evaluation). The conditional authorization feature is not specific to any single format, but works with any authorization engine.
 
@@ -170,7 +170,7 @@ request.resource == "deployments" &&
 request.apiVersion == "v1" &&
 "engineers" in request.user.groups &&
 object != null &&
-!object.spec.template.spec.hostNetwork
+!(has(object.spec.template.spec.hostNetwork) && object.spec.template.spec.hostNetwork)
 ```
 
 which declares "users in the 'engineers' group can `create/update/patch deployments`, but only when the hostNetwork field is disabled". Let's call this policy `example.com/engineers-write-deployments-but-no-hostnetwork`.
@@ -194,14 +194,14 @@ request:
 the sample CEL-like access control policy above partially evaluates to
 
 ```cel
-object != null && !object.spec.template.spec.hostNetwork
+object != null && !(has(object.spec.template.spec.hostNetwork) && object.spec.template.spec.hostNetwork)
 ```
 
 as all other terms evaluated to `true`.
 
 This simplified expression becomes the condition returned as a conditional decision to the Kubernetes API server. The Kubernetes API server then knows that if the returned condition evaluates to true later when the `object` variable is known, the request can become authorized.
 
-Thus, the API server saves the conditional decision in the request context, proceeds with the request chain (decoding the request payload and performing mutating admission), and then invokes the `AuthorizationConditionsEnforcer` validating admission plugin to call the authorizer on its newly-added `EvaluateConditions` method. For a webhook authorizer, this corresponds to the [AuthorizationConditionsReview API](https://kubernetes.io/docs/reference/kubernetes-api/definitions/authorization-conditions-review-v1alpha1-authorization/#AuthorizationConditionsReview).
+Thus, the API server saves the conditional decision in the request context, proceeds with the request chain (decoding the request payload and performing mutating admission), and then invokes the `AuthorizationConditionsEnforcer` validating admission plugin to call the authorizer on its newly-added `EvaluateConditions` method. For a webhook authorizer, this corresponds to the [AuthorizationConditionsReview API](https://kubernetes.io/docs/reference/kubernetes-api/definitions/authorization-conditions-review-v1alpha1-authorization/#AuthorizationConditionsReview). As an optimization, the API server might support evaluating some well-known condition types (for example, CEL with type `authorizer.kubernetes.io/cel`), which means that in some cases, another webhook might not be needed.
 
 If the conditional decision together with the complete set of data available at validating admission time evaluates to `Allow`, the request proceeds to storage, otherwise the request is rejected with `403 Forbidden`.
 
@@ -230,14 +230,14 @@ true &&
 true &&
 false &&
 object != null &&
-!object.spec.template.spec.hostNetwork
+!(has(object.spec.template.spec.hostNetwork) && object.spec.template.spec.hostNetwork)
 ```
 
 which can be simplified to just `false` in normal CEL-like semantics.
 
 This means that even though the access control policy was conditional on the object, the evaluation result in this case is always `false`, irrespective of the `object`. If this is the case, the authorizer should return a `NoOpinion` decision instead of a conditional one, as no allow policy matched. 
 
-Similar in spirit is the Kubernetes API server's rule of rejecting requests already at authorization time that are conditional, but cannot become authorized. This can happen if an authorizer only returns deny conditions. This helps the Kubernetes API server protect its own resources and not spend CPU time and RAM to decode a (potentially malicious and large) request payload.
+Similar in spirit is the Kubernetes API server's rule of rejecting requests already at authorization time that are conditional, but cannot become authorized. This can happen, for example, if all authorizers return only deny conditions or `NoOpinion`. This helps the Kubernetes API server protect its own resources and not spend CPU time and RAM to decode a (potentially malicious and large) request payload.
 
 ### Surfacing the conditions in (Self)SubjectAccessReview
 
@@ -287,7 +287,7 @@ status:
     conditionsMap:
       allowConditions:
       - id: example.com/engineers-write-deployments-but-no-hostnetwork
-        condition: 'object != null && !object.spec.template.spec.hostNetwork'
+        condition: 'object != null && !(has(object.spec.template.spec.hostNetwork) && object.spec.template.spec.hostNetwork)'
         type: authorizer.kubernetes.io/cel # Well-known conditions type for CEL
 ```
 
@@ -295,13 +295,13 @@ status:
 
 Right now, only the [webhook authorizer](https://kubernetes.io/docs/reference/access-authn-authz/webhook/) in Kubernetes supports returning conditions. See the documentation on the [webhook authorizer](https://kubernetes.io/docs/reference/access-authn-authz/webhook/) or the [generic authorization documentation](https://kubernetes.io/docs/reference/access-authn-authz/authorization/) for more detailed information about the conditional authorization feature and how to take it into use. The set of authorizers that support conditional authorization is expected to grow over time. 
 
-In practice, it means that for now, you can try this out for example in a [kind](https://kind.sigs.k8s.io/) cluster or wherever you can configure authorizers (however, this is usually not possible in managed Kubernetes cloud offerings). Enable the `ConditionalAuthorization` feature gate on the kube-apiserver (alpha, off by default in v1.38); the `AuthorizationConditionsEnforcer` admission plugin then becomes active automatically.
+In practice, it means that for now, you can try this out for example in a [kind](https://kind.sigs.k8s.io/) cluster or wherever you can configure authorizers (however, this is usually not possible in managed Kubernetes cloud offerings). Enable the `ConditionalAuthorization` feature gate on the kube-apiserver (alpha, off by default in v1.38); the `AuthorizationConditionsEnforcer` admission plugin then becomes active automatically, unless disabled.
 
 A year ago, when I prototyped these ideas and was writing up the [KEP](https://www.kubernetes.dev/resources/keps/5681), I implemented a sample conditional authorizer [`kubernetes-cedar-authorizer`] for Kubernetes using [Cedar Policy](https://github.com/cedar-policy/cedar), a CNCF Sandbox project. Cedar Policy is an authorization language and engine, a library that you can use to implement access control easier in your application. It supports attribute-, role- and relation-based access control (ABAC, RBAC and ReBAC), is designed to be fast and safe to execute, and provides advanced [policy querying](https://cedarpolicy.com/blog/tpe) and [policy analysis](https://cedarpolicy.com/blog/introducing-cedar-analysis) features to help you understand whether your policies actually do what you intended. (Disclaimer: I am a maintainer of the Cedar Policy project.)
 
-I performed most of the design and implementation work on the conditional authorization KEP while I was at [Upbound](https://www.upbound.io/). At Upbound, in addition to working on the generic conditional authorization feature, I also made a concrete webhook authorizer implementation using Cedar, called [`kubernetes-cedar-authorizer`]. I want to thank Upbound for dedicating time for me to contribute to these upstream efforts, and for now also donating the [`kubernetes-cedar-authorizer`] project to CNCF, as part of the Cedar Policy project!
+I performed most of the design and implementation work on the conditional authorization KEP and [`kubernetes-cedar-authorizer`] repository while I was at [Upbound](https://www.upbound.io/) Jan 2024 - Aug 2026. I want to thank Upbound for dedicating time for me to contribute to these upstream efforts, and for now also donating the [`kubernetes-cedar-authorizer`] project to CNCF, as part of the Cedar Policy project!
 
-Around three months ago I joined AWS where I'll continue the open source contributions to this area. Now that Kubernetes supports conditional authorization, work on the `kubernetes-cedar-authorizer` integration can resume, in order to move the project from the current proof of concept state to something production-ready the ecosystem can rely on. Also I look forward to collaborating with Kyverno and other community members that are looking to [implement conditional authorization](https://github.com/kyverno/kyverno/issues/15778).
+In September 2026, I joined AWS where I'll continue the open source contributions to this area. Now that Kubernetes supports conditional authorization, work on the `kubernetes-cedar-authorizer` integration can resume, in order to move the project from the current proof of concept state to something production-ready the ecosystem can rely on. Also I look forward to collaborating with Kyverno and other community members that are looking to [implement conditional authorization](https://github.com/kyverno/kyverno/issues/15778).
 
 For now, using Cedar and the `kubernetes-cedar-authorizer` project, the administrator could define the above mentioned policy uniformly and atomically as follows:
 
@@ -312,8 +312,8 @@ permit(
   resource is apps::deployments
 ) when {
   principal.groups.contains("engineers") &&
-  resource has request.v1 && 
-  !resource.request.v1.spec.template.spec.hostNetwork
+  resource has request.v1.spec.template.spec &&
+  !(resource.request.v1.spec.template.spec has hostNetwork && resource.request.v1.spec.template.spec.hostNetwork)
 };
 ```
 
@@ -331,7 +331,7 @@ In order to be able to serve as a rock-solid building block for the rest of the 
 
 Given the complexity of the conditional authorization feature implementation and design in Kubernetes, I'm exploring if lessons learned from Cedar's formal verification journey can be applied to increase assurance of implementation correctness of this Kubernetes feature. This is still in the very early stages, but if this is something you are interested in, let me know! 
 
-Ideally, I and other conditional authorizer implementers would be able to prove end-to-end implementation correctness (under as minimal assumptions as possible) of both the Kubernetes part and a given authorizer, for example `kubernetes-cedar-authorizer` (which in turn can rely on the Lean proofs of Cedar correctness). The formalization effort already proved valuable, as a subtle correctness bug was already found. Me and Stefan Schimanski [will be speaking at KubeCon Barcelona](https://events.linuxfoundation.org/kubecon-cloudnativecon-europe/program/schedule/?id=1355133) about these topics as well, hopefully we can discuss these efforts there further or on Slack.
+Ideally, I and other conditional authorizer implementers would be able to prove end-to-end implementation correctness (under as minimal assumptions as possible) of both the Kubernetes part and a given authorizer, for example `kubernetes-cedar-authorizer` (which in turn can rely on the Lean proofs of Cedar correctness). The formalization effort already proved valuable, as a subtle correctness bug was already found. Stefan Schimanski and I [will be speaking at KubeCon Barcelona](https://events.linuxfoundation.org/kubecon-cloudnativecon-europe/program/schedule/?id=1355133) about these topics as well, hopefully we can discuss these efforts there further or on Slack.
 
 [`kubernetes-cedar-authorizer`]: https://github.com/cedar-policy/kubernetes-cedar-authorizer
 [property-based testing and formal verification]: https://dl.acm.org/doi/10.1145/3663529.3663854
@@ -342,12 +342,12 @@ Ideally, I and other conditional authorizer implementers would be able to prove 
 In v1.38, conditional authorization is subject to the following limitations:
 
 - The Kubernetes API server only enforces conditions for write requests.
-   - However, together with [KEP-4601](https://www.kubernetes.dev/resources/keps/4601/) and [automated reasoning](https://dl.acm.org/doi/10.1145/3649835), an authorizer implementation can already today uniformly protect read requests based on label and/or field selectors as well, like [kubernetes/kubernetes#44703](https://github.com/kubernetes/kubernetes/issues/44703) asked for.
+   - However, together with [KEP-4601](https://www.kubernetes.dev/resources/keps/4601/) and [automated reasoning](https://dl.acm.org/doi/10.1145/3649835), an authorizer implementation [can already today uniformly protect read requests](https://github.com/luxas/research#usable-access-control-in-cloud-management-systems) based on label and/or field selectors as well, like [kubernetes/kubernetes#44703](https://github.com/kubernetes/kubernetes/issues/44703) asked for.
    - This means in practice that it is possible for authorizers today to support policies of the form `alice can create/list/watch/update/delete Secrets with label owner=alice`.
    - In the future, [if Kubernetes added a unified selector format](https://github.com/kubernetes/kubernetes/issues/128154), conditional authorizers could return this in a way that any client can understand, in order to discover what the client has access to and to be able to apply the right selector accordingly. See [Appendix B](https://www.kubernetes.dev/resources/keps/5681/#appendix-b-future-addition-sketch-conditional-reads) of the KEP for more details.
 - The Kubernetes API server does not serve the AuthorizationConditionsReview API, which means conditional authorization decisions are not propagated all the way to [aggregated API servers](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/) yet.
-- `kubectl auth can-i` does not yet support displaying conditional authorization.
-- There are no metrics related to the feature yet.
+- Until `kubectl` supports displaying conditions, `kubectl auth can-i` reports `no` for a request that is only conditionally allowed.
+- The only metric support is a new `conditional` result label on the existing authorization metrics. There are no metrics for condition evaluation yet.
 
 ## Next stop: help shape RBAC++
 
@@ -363,7 +363,7 @@ I want to thank everyone that's been contributing to this feature along the way,
 - Standa Láznička, Microsoft
 - Tim Bannister, Collabora
 
-Next, we in SIG Auth also want to provide the community with a core Kubernetes API which implements conditional authorization under the hood, not just for webhook authorizers. This effort has the codename "RBAC++". 
+Next, we in SIG Auth also want to provide the community with a core Kubernetes API which implements conditional authorization under the hood, not just for webhook authorizers. This effort has the codename "RBAC++". [This KubeCon Salt Lake City 2026 talk](https://youtu.be/lIVHcjLrCs4) gives an introduction to this feature how you can get involved.
 
 The **floor is open for anyone** to propose API shapes for what this should look like. If you have a proposal or ideas related to this effort, you are welcome and encouraged to present at the [SIG Auth biweekly meeting](https://www.kubernetes.dev/community/community-groups/sigs/auth/) by adding yourself to [the meeting agenda](https://docs.google.com/document/d/1BiW9kcQYDeMtaItFMz5qG1XdCd5jNeJcQMRdb3UORdI/edit?tab=t.0#heading=h.ucn6b5acqauf). Alternatively, send a message in the [#sig-auth-authorizers-dev](https://kubernetes.slack.com/archives/C05EZFX1Z2L) channel on [Kubernetes Slack](https://slack.k8s.io/).
 
